@@ -1,0 +1,8 @@
+# Aspect: llc_cache_misses (Last-Level Cache misses: cache-misses:u)
+# Focus: Multi-megabyte hexagon grids (orders 180 and 220) exceeding L2 and
+#        stressing LLC bandwidth during makehexagon(), memmove(), occupation[],
+#        and strided diagonal sum() sweeps.
+# Format: <expected_solutions> : <order> <deviation> [values...]
+
+0 : 180 500 179500
+0 : 220 500 219500

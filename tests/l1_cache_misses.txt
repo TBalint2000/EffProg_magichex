@@ -1,0 +1,8 @@
+# Aspect: l1_cache_misses (L1 data cache load misses: L1-dcache-load-misses:u)
+# Focus: Working-set boundary above g0's 48 KiB L1d cache (order 24 -> 53 KiB Var
+#        frame, order 26 -> 62 KiB Var frame) with algebraic distinct-sum bounds
+#        tightening across deep recursive memmove() and strided sum() sweeps.
+# Format: <expected_solutions> : <order> <deviation> [values...]
+
+0 : 24 0 -828 -827 1 -2 3 -3 4 -4 5 -5 6 -6 7 -7 8 -8 9 -9 10 -10 11 -11
+0 : 26 0 -975 -974 1 -2 3 -3 4 -4 5 -5 6 -6 7 -7 8 -8 9 -9 10 -10 11 -11 12 -12

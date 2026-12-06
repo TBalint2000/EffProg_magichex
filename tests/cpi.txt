@@ -1,0 +1,7 @@
+# Aspect: cpi (cycle-to-instruction ratio: cycles:u / instructions:u)
+# Focus: Pipeline throughput vs. dependency/copy stalls across full order-3 solve
+#        and deep order-4 constraint tightening.
+# Format: <expected_solutions> : <order> <deviation> [values...]
+
+1 : 3 2
+1 : 4 3 14 33 30 34 39 6 24 20 22 26 13 3 4

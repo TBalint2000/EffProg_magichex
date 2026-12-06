@@ -1,0 +1,7 @@
+# Aspect: branches (user-space retired branch instructions: branches:u)
+# Focus: High branch density across tight loop headers, domain bound checks,
+#        and padding-slot skips on multi-solution deviated hexagons.
+# Format: <expected_solutions> : <order> <deviation> [values...]
+
+8 : 3 0 -8
+1 : 4 3 14 33 30 34 39 6 24 20 22 27 5 12 4 26

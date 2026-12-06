@@ -1,0 +1,7 @@
+# Aspect: instructions (user-space retired instructions: instructions:u)
+# Focus: Propagation-dense subtrees where solve() performs repeated line-sum,
+#        lessthan, and occupation fixpoint passes per search-tree node.
+# Format: <expected_solutions> : <order> <deviation> [values...]
+
+13 : 3 1 -4
+1 : 4 3 14 33 30 34 39 6 24 20 22 27 5 12 4

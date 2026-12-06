@@ -1,0 +1,7 @@
+# Aspect: branch_misses (mispredicted branch instructions: branch-misses:u)
+# Focus: Irregular domain sizes, asymmetric corner bounds, and alternating
+#        solve() succeed/fail outcomes that stress branch prediction.
+# Format: <expected_solutions> : <order> <deviation> [values...]
+
+1 : 3 0 -6
+0 : 3 0 -4

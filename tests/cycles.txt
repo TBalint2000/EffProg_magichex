@@ -1,0 +1,7 @@
+# Aspect: cycles (user-space CPU cycles: cycles:u)
+# Focus: Representative subtrees of the order-4 Magic Hexagon benchmark balancing
+#        constraint propagation in solve() and recursive search in labeling().
+# Format: <expected_solutions> : <order> <deviation> [values...]
+
+2 : 4 3 14 33 30 34 39 6 24 20 22 26 16 7 3
+1 : 4 3 14 33 30 34 39 6 24 20 22 26 8 15 11

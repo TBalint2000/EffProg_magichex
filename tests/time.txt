@@ -1,0 +1,7 @@
+# Aspect: time (wall-clock elapsed execution time in seconds: duration_time)
+# Focus: End-to-end execution latency combining canonical multi-solution order-3
+#        and order-4 benchmark subtrees.
+# Format: <expected_solutions> : <order> <deviation> [values...]
+
+5 : 3 0 -9
+1 : 4 3 14 33 30 34 39 6 24 20 22 26 18 5 3
