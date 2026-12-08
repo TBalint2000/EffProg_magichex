@@ -138,6 +138,34 @@ int sum(Var vs[], unsigned long nv, unsigned long stride, long sum,
   return 2;
 }
     
+/* C1: the 3*r lines (row, column, diagonal for each i), computed once by
+   initlines() instead of on every pass through solve() */
+typedef struct line {
+  long start;           /* index of the first cell in vs[] */
+  unsigned long len;    /* number of cells */
+  unsigned long stride; /* distance between consecutive cells */
+} Line;
+
+Line *lines;            /* 3*r entries, in the same order as before */
+unsigned long nlines;
+
+void initlines(unsigned long n)
+{
+  unsigned long r = 2*n-1;
+  unsigned long i;
+  lines = malloc(3*r*sizeof(Line));
+  nlines = 0;
+  for (i=0; i<r; i++) {
+    unsigned long len = min(i+n,r+n-i-1);
+    /* line */
+    lines[nlines++] = (Line){r*i+max(0,i+1-n), len, 1};
+    /* column (diagonal down-left in the hexagon) */
+    lines[nlines++] = (Line){i+max(0,i+1-n)*r, len, r};
+    /* diagonal (down-right) */
+    lines[nlines++] = (Line){-(long)n+1+(long)i+max(0,n-i-1)*(r+1), len, r+1};
+  }
+}
+
 /* reduce the ranges of the variables as much as possible (with the
    constraints we use);  returns 1 if all variables still have a
    non-empty range left, 0 if one has an empty range */
@@ -195,18 +223,9 @@ int solve(unsigned long n, long d, Var vs[])
   }
   /* sum constraints: each line and diagonal sums up to M */
   /* line sum constraints */
-  for (i=0; i<r; i++) {
-    int f;
-    /* line */
-    f = sum(vs+r*i+max(0,i+1-n), min(i+n,r+n-i-1), 1, M, vs, vs+r*r);
-    if (f==0) return 0;
-    if (f==1) goto restart;
-    /* column (diagonal down-left in the hexagon) */
-    f = sum(vs+i+max(0,i+1-n)*r, min(i+n,r+n-i-1), r, M, vs, vs+r*r);
-    if (f==0) return 0;
-    if (f==1) goto restart;
-    /* diagonal (down-right) */
-    f = sum(vs-n+1+i+max(0,n-i-1)*(r+1), min(i+n,r+n-i-1), r+1, M, vs, vs+r*r);
+  for (i=0; i<nlines; i++) {
+    Line *l = &lines[i];
+    int f = sum(vs+l->start, l->len, l->stride, M, vs, vs+r*r);
     if (f==0) return 0;
     if (f==1) goto restart;
   }
@@ -333,6 +352,7 @@ int main(int argc, char *argv[])
   }
   d = strtol(argv[2],NULL,10);
   Var *vs = makehexagon(n,d);
+  initlines(n);
   for (i=3; i<argc; i++) {
     while (vs[j].id < 0)
       j++;
