@@ -195,20 +195,28 @@ int solve(unsigned long n, long d, Var vs[])
   }
   /* sum constraints: each line and diagonal sums up to M */
   /* line sum constraints */
-  for (i=0; i<r; i++) {
-    int f;
-    /* line */
-    f = sum(vs+r*i+max(0,i+1-n), min(i+n,r+n-i-1), 1, M, vs, vs+r*r);
-    if (f==0) return 0;
-    if (f==1) goto restart;
-    /* column (diagonal down-left in the hexagon) */
-    f = sum(vs+i+max(0,i+1-n)*r, min(i+n,r+n-i-1), r, M, vs, vs+r*r);
-    if (f==0) return 0;
-    if (f==1) goto restart;
-    /* diagonal (down-right) */
-    f = sum(vs-n+1+i+max(0,n-i-1)*(r+1), min(i+n,r+n-i-1), r+1, M, vs, vs+r*r);
-    if (f==0) return 0;
-    if (f==1) goto restart;
+  /* C3: check all lines first and restart only once at the end if any
+     line changed something, instead of restarting after the first
+     changing line */
+  {
+    int changed = 0;
+    for (i=0; i<r; i++) {
+      int f;
+      /* line */
+      f = sum(vs+r*i+max(0,i+1-n), min(i+n,r+n-i-1), 1, M, vs, vs+r*r);
+      if (f==0) return 0;
+      if (f==1) changed = 1;
+      /* column (diagonal down-left in the hexagon) */
+      f = sum(vs+i+max(0,i+1-n)*r, min(i+n,r+n-i-1), r, M, vs, vs+r*r);
+      if (f==0) return 0;
+      if (f==1) changed = 1;
+      /* diagonal (down-right) */
+      f = sum(vs-n+1+i+max(0,n-i-1)*(r+1), min(i+n,r+n-i-1), r+1, M, vs, vs+r*r);
+      if (f==0) return 0;
+      if (f==1) changed = 1;
+    }
+    if (changed)
+      goto restart;
   }
   return 1;
 }
