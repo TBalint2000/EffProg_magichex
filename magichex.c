@@ -7,9 +7,8 @@ typedef struct var Var;
 
 /* constraint variable; if lo==hi, this is the variable's value */
 typedef struct var {
-  long id; /* variable id; id<0 if the variable is not part of the hexagon */
-  long lo; /* lower bound */
-  long hi; /* upper bound */
+  int lo; /* lower bound */
+  int hi; /* upper bound */
 } Var;
 
 /* representation of a hexagon of order n: (2n-1)^2 square array
@@ -65,7 +64,7 @@ long max(long a, long b)
 
 
 int sethi(Var *v, long x) {
-  assert(v->id >= 0);
+  assert(v->lo <= v->hi);
   if (x < v->hi) {
     v->hi = x;
     if (v->lo <= v->hi)
@@ -77,7 +76,7 @@ int sethi(Var *v, long x) {
 }
 
 int setlo(Var *v, long x) {
-  assert(v->id >= 0);
+  assert(v->lo <= v->hi);
   if (x > v->lo) {
     v->lo = x;
     if (v->lo <= v->hi)
@@ -91,8 +90,8 @@ int setlo(Var *v, long x) {
 /* returns 0 if there is no solution, 1 if one of the variables has changed */
 int lessthan(Var *v1, Var *v2)
 {
-  assert(v1->id >= 0);
-  assert(v2->id >= 0);
+  assert(v1->lo <= v1->hi);
+  assert(v2->lo <= v2->hi);
   int f = sethi(v1, v2->hi-1);
   if (f < 2)
     return f;
@@ -111,24 +110,25 @@ int sum(Var vs[], unsigned long nv, unsigned long stride, long sum,
   for (i=0, vp=vs; i<nv; i++, vp+=stride) {
     assert(vp>=vsstart);
     assert(vp<vsend);
-    assert(vp->id >= 0);
-    printf("v%ld ",vp->id);
+    assert(vp->lo <= vp->hi);
+    printf("v%ld ",(long)(vp-vsstart));
   }
   printf("\n");
 #endif
   for (i=0, vp=vs; i<nv; i++, vp+=stride) {
     assert(vp>=vsstart);
     assert(vp<vsend);
-    assert(vp->id >= 0);
+    assert(vp->lo <= vp->hi);
     hi -= vp->lo;
     lo -= vp->hi;
   }
   /* hi is the upper bound of sum-sum(vs), lo the lower bound */
   for (i=0, vp=vs; i<nv; i++, vp+=stride) {
-    int f = sethi(vp,hi+vp->lo); /* readd vp->lo to get an upper bound of vp */
+    int f;
     assert(vp>=vsstart);
     assert(vp<vsend);
-    assert(vp->id >= 0);
+    assert(vp->lo <= vp->hi);
+    f = sethi(vp,hi+vp->lo); /* readd vp->lo to get an upper bound of vp */
     if (f < 2)
       return f;
     f = setlo(vp,lo+vp->hi); /* likewise, readd vp->hi */
@@ -232,12 +232,12 @@ void printhexagon(unsigned long n, Var vs[])
       Var *v=&vs[i*r+j];
       assert(v->lo <= v->hi);
 #if 0
-      printf("%6ld  ",v->id);
+      printf("%6lu  ",i*r+j);
 #else
       if (v->lo < v->hi)
-        printf("%4ld-%-3ld",v->lo,v->hi);
+        printf("%4d-%-3d",v->lo,v->hi);
       else
-        printf("%6ld  ",v->lo);
+        printf("%6d  ",v->lo);
 #endif
     }
     printf("\n");
@@ -248,7 +248,7 @@ void printhexagon(unsigned long n, Var vs[])
    the constraints hold */
 void labeling(unsigned long n, long d, Var vs[], unsigned long index)
 {
-  long i;
+  int i;
   unsigned long r = 2*n-1;
   Var *vp = vs+index;
   if (index >= r*r) {
@@ -258,7 +258,7 @@ void labeling(unsigned long n, long d, Var vs[], unsigned long index)
     printf("leafs visited: %lu\n\n",leafs);
     return;
   }
-  if (vp->id < 0)
+  if (vp->lo > vp->hi)
     return labeling(n,d,vs,index+1);
   for (i = vp->lo; i <= vp->hi; i++) {
     Var newvs[r*r];
@@ -268,9 +268,9 @@ void labeling(unsigned long n, long d, Var vs[], unsigned long index)
     newvp->hi = i;
 #if 0
     for (Var *v = newvs; v<=newvp; v++) {
-      if (v->id >= 0) {
+      if (v->lo <= v->hi) {
         assert(v->lo == v->hi);
-        printf(" %ld",v->lo); fflush(stdout);
+        printf(" %d",v->lo); fflush(stdout);
       }
     }
     printf("\n");
@@ -289,10 +289,8 @@ Var *makehexagon(unsigned long n, long d)
   unsigned long H = 3*n*n-3*n+1;
   
   Var *vs = calloc(r*r,sizeof(Var));
-  unsigned long id = 0;
   for (i=0; i<r*r; i++) {
     Var *v = &vs[i];
-    v->id = -1;
     v->lo = 1;
     v->hi = 0;
   }
@@ -308,7 +306,6 @@ Var *makehexagon(unsigned long n, long d)
       assert(j<r);
       Var *v=&vs[i*r+j];
       assert(v->lo>v->hi);
-      v->id = id++;
       v->lo = d*r - (H-1)/2;
       v->hi = d*r + (H-1)/2;
     }
@@ -334,7 +331,7 @@ int main(int argc, char *argv[])
   d = strtol(argv[2],NULL,10);
   Var *vs = makehexagon(n,d);
   for (i=3; i<argc; i++) {
-    while (vs[j].id < 0)
+    while (vs[j].lo > vs[j].hi)
       j++;
     vs[j].lo = vs[j].hi = strtol(argv[i],NULL,10);
     j++;
