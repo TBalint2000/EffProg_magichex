@@ -12,20 +12,16 @@ typedef struct var {
   long hi; /* upper bound */
 } Var;
 
-/* representation of a hexagon of order n: (2n-1)^2 square array
+/* representation of a hexagon of order n: compact array of H = 3n^2-3n+1 cells
+   in row-major order (no padding slots).
    for a hexagon of order 2:
      A B
     C D E
      F G
-   the representation is:
-    A B .
-    C D E
-    . F G
-   The . slots have lo>hi.
-
-   The variable array is organized as a single-dimension array with accesses
-   vs[y*r+x]
-   This allows to access the diagonal with stride 2*order
+   the compact representation is:
+    vs[0..6] = {A, B, C, D, E, F, G}
+   Lines (rows, columns/down-left diagonals, down-right diagonals) and the 6
+   corner indices are precomputed once in initlines().
 
    Variable names n, r, H, S according to German Wikipedia Article
    Instead of "i", the deviation variable is called "d" (d=0 means
@@ -113,15 +109,27 @@ void initlines(unsigned long n)
 {
   unsigned long r = 2*n-1;
   unsigned long H = 3*n*n-3*n+1;
+  unsigned int row_start[r];
+  unsigned int row_l[r];
   unsigned long i, k;
+  unsigned int idx = 0;
   unsigned int *p;
 
-  corners[0] = 0;
-  corners[1] = (unsigned int)(n - 1);
-  corners[2] = (unsigned int)((n - 1)*r);
-  corners[3] = (unsigned int)((n - 1)*r + r - 1);
-  corners[4] = (unsigned int)((r - 1)*r + n - 1);
-  corners[5] = (unsigned int)((r - 1)*r + r - 1);
+  for (i=0; i<r; i++) {
+    unsigned long l = (i+1 > n) ? (i+1-n) : 0;
+    unsigned long h = (i+1 < n) ? (n+i) : r;
+    row_start[i] = idx;
+    row_l[i] = (unsigned int)l;
+    idx += (unsigned int)(h - l);
+  }
+  assert(idx == H);
+
+  corners[0] = row_start[0];
+  corners[1] = row_start[0] + (unsigned int)(n - 1);
+  corners[2] = row_start[n - 1];
+  corners[3] = row_start[n - 1] + (unsigned int)(r - 1);
+  corners[4] = row_start[r - 1];
+  corners[5] = row_start[r - 1] + (unsigned int)(n - 1);
 
   lines = malloc(3*r*sizeof(Line));
   line_cells = malloc(3*H*sizeof(unsigned int));
@@ -131,37 +139,37 @@ void initlines(unsigned long n)
 
   for (i=0; i<r; i++) {
     unsigned int len = (unsigned int)min(i+n, r+n-i-1);
-    unsigned long start;
+    unsigned long y0, x0;
 
     /* line (horizontal row) */
     lines[nlines].cells = p;
     lines[nlines].len = len;
     nlines++;
-    start = r*i + (unsigned long)max(0, (long)i+1-(long)n);
     for (k=0; k<len; k++)
-      *p++ = (unsigned int)(start + k);
+      *p++ = row_start[i] + (unsigned int)k;
 
     /* column (diagonal down-left in the hexagon) */
     lines[nlines].cells = p;
     lines[nlines].len = len;
     nlines++;
-    start = i + (unsigned long)max(0, (long)i+1-(long)n)*r;
+    y0 = (unsigned long)max(0, (long)i+1-(long)n);
     for (k=0; k<len; k++)
-      *p++ = (unsigned int)(start + k*r);
+      *p++ = row_start[y0+k] + (unsigned int)(i - row_l[y0+k]);
 
     /* diagonal (down-right) */
     lines[nlines].cells = p;
     lines[nlines].len = len;
     nlines++;
-    start = (unsigned long)(-(long)n+1+(long)i + max(0, (long)n-(long)i-1)*(long)(r+1));
+    y0 = (unsigned long)max(0, (long)n-(long)i-1);
+    x0 = y0 + i + 1 - n;
     for (k=0; k<len; k++)
-      *p++ = (unsigned int)(start + k*(r+1));
+      *p++ = row_start[y0+k] + (unsigned int)(x0 + k - row_l[y0+k]);
   }
   assert((unsigned long)(p - line_cells) == 3*H);
 }
 
 int sum(Var vs[], const unsigned int *cells, unsigned int nv, long sum,
-        unsigned long ncells)
+        unsigned long H)
 {
   unsigned int i;
   long hi = sum;
@@ -171,7 +179,7 @@ int sum(Var vs[], const unsigned int *cells, unsigned int nv, long sum,
   for (i=0; i<nv; i++) {
     unsigned int idx = cells[i];
     Var *vp;
-    assert(idx < ncells);
+    assert(idx < H);
     vp = &vs[idx];
     assert(vp->id >= 0);
     printf("v%ld ",vp->id);
@@ -181,7 +189,7 @@ int sum(Var vs[], const unsigned int *cells, unsigned int nv, long sum,
   for (i=0; i<nv; i++) {
     unsigned int idx = cells[i];
     Var *vp;
-    assert(idx < ncells);
+    assert(idx < H);
     vp = &vs[idx];
     assert(vp->id >= 0);
     hi -= vp->lo;
@@ -192,7 +200,7 @@ int sum(Var vs[], const unsigned int *cells, unsigned int nv, long sum,
     unsigned int idx = cells[i];
     Var *vp;
     int f;
-    assert(idx < ncells);
+    assert(idx < H);
     vp = &vs[idx];
     assert(vp->id >= 0);
     f = sethi(vp,hi+vp->lo); /* readd vp->lo to get an upper bound of vp */
@@ -220,26 +228,26 @@ int solve(unsigned long n, long d, Var vs[])
   //printf("(re)start\n");
   /* deal with the alldifferent constraint */
   for (i=0; i<H; i++)
-    occupation[i] = r*r;
+    occupation[i] = H;
  restart:
-  for (i=0; i<r*r; i++) {
+  for (i=0; i<H; i++) {
     Var *v = &vs[i];
     if (v->lo == v->hi && occupation[v->lo-o] != i) {
-      if (occupation[v->lo-o] < r*r)
+      if (occupation[v->lo-o] < H)
         return 0; /* another variable has the same value */
       occupation[v->lo-o] = i; /* occupy v->lo */
       goto restart;
     }
   }
   /* now propagate the alldifferent results to the bounds */
-  for (i=0; i<r*r; i++) {
+  for (i=0; i<H; i++) {
     Var *v = &vs[i];
     if (v->lo < v->hi) {
-      if (occupation[v->lo-o] < r*r) {
+      if (occupation[v->lo-o] < H) {
         v->lo++;
         goto restart;
       }
-      if (occupation[v->hi-o] < r*r) {
+      if (occupation[v->hi-o] < H) {
         v->hi--;
         goto restart;
       }
@@ -262,7 +270,7 @@ int solve(unsigned long n, long d, Var vs[])
   /* sum constraints: each line and diagonal sums up to M */
   for (i=0; i<nlines; i++) {
     Line *l = &lines[i];
-    int f = sum(vs, l->cells, l->len, M, r*r);
+    int f = sum(vs, l->cells, l->len, M, H);
     if (f==0) return 0;
     if (f==1) goto restart;
   }
@@ -272,6 +280,7 @@ int solve(unsigned long n, long d, Var vs[])
 void printhexagon(unsigned long n, Var vs[])
 {
   unsigned long i,j;
+  unsigned long idx=0;
   unsigned r=2*n-1;
   for (i=0; i<r; i++) {
     unsigned long l=0;
@@ -283,9 +292,7 @@ void printhexagon(unsigned long n, Var vs[])
     for (j=h-l; j<r; j++)
       printf("    ");
     for (j=l; j<h; j++) {
-      assert(i<r);
-      assert(j<r);
-      Var *v=&vs[i*r+j];
+      Var *v=&vs[idx++];
       assert(v->lo <= v->hi);
 #if 0
       printf("%6ld  ",v->id);
@@ -305,29 +312,25 @@ void printhexagon(unsigned long n, Var vs[])
 void labeling(unsigned long n, long d, Var vs[], unsigned long index)
 {
   long i;
-  unsigned long r = 2*n-1;
+  unsigned long H = 3*n*n-3*n+1;
   Var *vp = vs+index;
-  if (index >= r*r) {
+  if (index >= H) {
     printhexagon(n,vs);
     solutions++;
     leafs++;
     printf("leafs visited: %lu\n\n",leafs);
     return;
   }
-  if (vp->id < 0)
-    return labeling(n,d,vs,index+1);
   for (i = vp->lo; i <= vp->hi; i++) {
-    Var newvs[r*r];
+    Var newvs[H];
     Var* newvp=newvs+index;
-    memmove(newvs,vs,r*r*sizeof(Var));
+    memmove(newvs,vs,H*sizeof(Var));
     newvp->lo = i;
     newvp->hi = i;
 #if 0
     for (Var *v = newvs; v<=newvp; v++) {
-      if (v->id >= 0) {
-        assert(v->lo == v->hi);
-        printf(" %ld",v->lo); fflush(stdout);
-      }
+      assert(v->lo == v->hi);
+      printf(" %ld",v->lo); fflush(stdout);
     }
     printf("\n");
 #endif
@@ -340,34 +343,18 @@ void labeling(unsigned long n, long d, Var vs[], unsigned long index)
 
 Var *makehexagon(unsigned long n, long d)
 {
-  unsigned long i,j;
+  unsigned long i;
   unsigned long r = 2*n-1;
   unsigned long H = 3*n*n-3*n+1;
-  
-  Var *vs = calloc(r*r,sizeof(Var));
-  unsigned long id = 0;
-  for (i=0; i<r*r; i++) {
+  long lo = d*r - (H-1)/2;
+  long hi = d*r + (H-1)/2;
+  Var *vs = malloc(H*sizeof(Var));
+  assert(vs != NULL);
+  for (i=0; i<H; i++) {
     Var *v = &vs[i];
-    v->id = -1;
-    v->lo = 1;
-    v->hi = 0;
-  }
-  for (i=0; i<r; i++) {
-    unsigned long l=0;
-    unsigned long h=r;
-    if (i+1>n)
-      l = i+1-n;
-    if (i+1<n)
-      h = n+i;
-    for (j=l; j<h; j++) {
-      assert(i<r);
-      assert(j<r);
-      Var *v=&vs[i*r+j];
-      assert(v->lo>v->hi);
-      v->id = id++;
-      v->lo = d*r - (H-1)/2;
-      v->hi = d*r + (H-1)/2;
-    }
+    v->id = i;
+    v->lo = lo;
+    v->hi = hi;
   }
   return vs;
 }
@@ -375,7 +362,6 @@ Var *makehexagon(unsigned long n, long d)
 int main(int argc, char *argv[])
 {
   unsigned long i;
-  unsigned long j=0;
   unsigned long n;
   long d;
   if (argc < 3) {
@@ -390,11 +376,8 @@ int main(int argc, char *argv[])
   d = strtol(argv[2],NULL,10);
   Var *vs = makehexagon(n,d);
   initlines(n);
-  for (i=3; i<argc; i++) {
-    while (vs[j].id < 0)
-      j++;
-    vs[j].lo = vs[j].hi = strtol(argv[i],NULL,10);
-    j++;
+  for (i=3; i<(unsigned long)argc; i++) {
+    vs[i-3].lo = vs[i-3].hi = strtol(argv[i],NULL,10);
   }
   labeling(n,d,vs,0);
   printf("%lu solution(s), %lu leafs visited\n",solutions, leafs);
