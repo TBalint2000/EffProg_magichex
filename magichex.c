@@ -99,36 +99,95 @@ int lessthan(Var *v1, Var *v2)
   return (setlo(v2, v1->lo+1));
 }
 
-int sum(Var vs[], unsigned long nv, unsigned long stride, long sum,
-        Var *vsstart, Var *vsend)
+typedef struct line {
+  unsigned int *cells; /* pointer into line_cells[] */
+  unsigned int len;    /* number of cells in this line */
+} Line;
+
+Line *lines;
+unsigned int *line_cells;
+unsigned long nlines;
+
+void initlines(unsigned long n)
 {
-  unsigned long i;
+  unsigned long r = 2*n-1;
+  unsigned long H = 3*n*n-3*n+1;
+  unsigned long i, k;
+  unsigned int *p;
+
+  lines = malloc(3*r*sizeof(Line));
+  line_cells = malloc(3*H*sizeof(unsigned int));
+  assert(lines != NULL && line_cells != NULL);
+  nlines = 0;
+  p = line_cells;
+
+  for (i=0; i<r; i++) {
+    unsigned int len = (unsigned int)min(i+n, r+n-i-1);
+    unsigned long start;
+
+    /* line (horizontal row) */
+    lines[nlines].cells = p;
+    lines[nlines].len = len;
+    nlines++;
+    start = r*i + (unsigned long)max(0, (long)i+1-(long)n);
+    for (k=0; k<len; k++)
+      *p++ = (unsigned int)(start + k);
+
+    /* column (diagonal down-left in the hexagon) */
+    lines[nlines].cells = p;
+    lines[nlines].len = len;
+    nlines++;
+    start = i + (unsigned long)max(0, (long)i+1-(long)n)*r;
+    for (k=0; k<len; k++)
+      *p++ = (unsigned int)(start + k*r);
+
+    /* diagonal (down-right) */
+    lines[nlines].cells = p;
+    lines[nlines].len = len;
+    nlines++;
+    start = (unsigned long)(-(long)n+1+(long)i + max(0, (long)n-(long)i-1)*(long)(r+1));
+    for (k=0; k<len; k++)
+      *p++ = (unsigned int)(start + k*(r+1));
+  }
+  assert((unsigned long)(p - line_cells) == 3*H);
+}
+
+int sum(Var vs[], const unsigned int *cells, unsigned int nv, long sum,
+        unsigned long ncells)
+{
+  unsigned int i;
   long hi = sum;
   long lo = sum;
-  Var *vp;
 #if 0
-  printf("sum(vsstart+%ld, %lu, %lu, %ld, vsstart, vsstart+%ld)   ",vs-vsstart,nv,stride,sum,vsend-vsstart); fflush(stdout);
-  for (i=0, vp=vs; i<nv; i++, vp+=stride) {
-    assert(vp>=vsstart);
-    assert(vp<vsend);
+  printf("sum(nv=%u, sum=%ld)   ", nv, sum); fflush(stdout);
+  for (i=0; i<nv; i++) {
+    unsigned int idx = cells[i];
+    Var *vp;
+    assert(idx < ncells);
+    vp = &vs[idx];
     assert(vp->id >= 0);
     printf("v%ld ",vp->id);
   }
   printf("\n");
 #endif
-  for (i=0, vp=vs; i<nv; i++, vp+=stride) {
-    assert(vp>=vsstart);
-    assert(vp<vsend);
+  for (i=0; i<nv; i++) {
+    unsigned int idx = cells[i];
+    Var *vp;
+    assert(idx < ncells);
+    vp = &vs[idx];
     assert(vp->id >= 0);
     hi -= vp->lo;
     lo -= vp->hi;
   }
   /* hi is the upper bound of sum-sum(vs), lo the lower bound */
-  for (i=0, vp=vs; i<nv; i++, vp+=stride) {
-    int f = sethi(vp,hi+vp->lo); /* readd vp->lo to get an upper bound of vp */
-    assert(vp>=vsstart);
-    assert(vp<vsend);
+  for (i=0; i<nv; i++) {
+    unsigned int idx = cells[i];
+    Var *vp;
+    int f;
+    assert(idx < ncells);
+    vp = &vs[idx];
     assert(vp->id >= 0);
+    f = sethi(vp,hi+vp->lo); /* readd vp->lo to get an upper bound of vp */
     if (f < 2)
       return f;
     f = setlo(vp,lo+vp->hi); /* likewise, readd vp->hi */
@@ -194,19 +253,9 @@ int solve(unsigned long n, long d, Var vs[])
     if (f==1) goto restart;
   }
   /* sum constraints: each line and diagonal sums up to M */
-  /* line sum constraints */
-  for (i=0; i<r; i++) {
-    int f;
-    /* line */
-    f = sum(vs+r*i+max(0,i+1-n), min(i+n,r+n-i-1), 1, M, vs, vs+r*r);
-    if (f==0) return 0;
-    if (f==1) goto restart;
-    /* column (diagonal down-left in the hexagon) */
-    f = sum(vs+i+max(0,i+1-n)*r, min(i+n,r+n-i-1), r, M, vs, vs+r*r);
-    if (f==0) return 0;
-    if (f==1) goto restart;
-    /* diagonal (down-right) */
-    f = sum(vs-n+1+i+max(0,n-i-1)*(r+1), min(i+n,r+n-i-1), r+1, M, vs, vs+r*r);
+  for (i=0; i<nlines; i++) {
+    Line *l = &lines[i];
+    int f = sum(vs, l->cells, l->len, M, r*r);
     if (f==0) return 0;
     if (f==1) goto restart;
   }
@@ -333,6 +382,7 @@ int main(int argc, char *argv[])
   }
   d = strtol(argv[2],NULL,10);
   Var *vs = makehexagon(n,d);
+  initlines(n);
   for (i=3; i<argc; i++) {
     while (vs[j].id < 0)
       j++;
