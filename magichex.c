@@ -107,6 +107,7 @@ typedef struct line {
 Line *lines;
 unsigned int *line_cells;
 unsigned long nlines;
+unsigned int corners[6];
 
 void initlines(unsigned long n)
 {
@@ -114,6 +115,13 @@ void initlines(unsigned long n)
   unsigned long H = 3*n*n-3*n+1;
   unsigned long i, k;
   unsigned int *p;
+
+  corners[0] = 0;
+  corners[1] = (unsigned int)(n - 1);
+  corners[2] = (unsigned int)((n - 1)*r);
+  corners[3] = (unsigned int)((n - 1)*r + r - 1);
+  corners[4] = (unsigned int)((r - 1)*r + n - 1);
+  corners[5] = (unsigned int)((r - 1)*r + r - 1);
 
   lines = malloc(3*r*sizeof(Line));
   line_cells = malloc(3*H*sizeof(unsigned int));
@@ -208,7 +216,6 @@ int solve(unsigned long n, long d, Var vs[])
   long o = d*r - (H-1)/2; /* offset in occupation array */
   unsigned long occupation[H]; /* if vs[i] has value x, occupation[x-o]==i, 
                                   if no vs[*] has value x, occupation[x-o]==H*/
-  unsigned long corners[] = {0, n-1, (n-1)*r+0, (n-1)*r+r-1, (r-1)*r+n-1, (r-1)*r+r-1};
   unsigned long i;
   //printf("(re)start\n");
   /* deal with the alldifferent constraint */
