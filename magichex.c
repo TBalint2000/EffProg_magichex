@@ -246,23 +246,75 @@ void printhexagon(unsigned long n, Var vs[])
 
 /* assign values to vs[index] and all later variables in vs such that
    the constraints hold */
+/* Track B, step 1: exploration order (corners first, then spiral).
+   order[k] = index into vs[] of the k-th variable that labeling() fixes.
+   - The six corners first: solve() has < constraints between the corners
+     (symmetry breaking), so bad corner values are cut at the top of the tree.
+   - Then the remaining cells ring by ring, outside in, walking down the left
+     edge first.  Consecutive cells on the outer ring complete an edge line
+     early, so the sum constraint fixes the line's last cell without
+     branching.  (Walking along the top edge first is worse: the top row is
+     already given on the command line, so it completes no new line.) */
+unsigned long *order;  /* cell indices in labeling order */
+unsigned long norder;  /* number of entries = H */
+
+void makeorder(unsigned long n)
+{
+  unsigned long r = 2*n-1, H = 3*n*n-3*n+1, k = 0, i, idx;
+  long c = (long)n-1, D, x, y, step;
+  int side;
+  unsigned long corners[6];
+  /* the 6 directions around a ring, as (dx, dy) in the vs[y*r+x] grid:
+     down the left edge, bottom-left edge, bottom edge, right edge, ... */
+  static const long dir[6][2] = {{0,1},{1,1},{1,0},{0,-1},{-1,-1},{-1,0}};
+  char *used = calloc(r*r, 1);
+  corners[0] = 0;           corners[1] = n-1;
+  corners[2] = (n-1)*r;     corners[3] = (n-1)*r+r-1;
+  corners[4] = (r-1)*r+n-1; corners[5] = (r-1)*r+r-1;
+  order = malloc(H*sizeof(unsigned long));
+  for (i = 0; i < 6; i++) {                  /* corners */
+    if (!used[corners[i]]) {
+      order[k++] = corners[i];
+      used[corners[i]] = 1;
+    }
+  }
+  for (D = c; D >= 0; D--) {                 /* rings, outside in */
+    x = c-D; y = c-D;                        /* top-left cell of this ring */
+    for (side = 0; side < 6; side++) {
+      for (step = 0; step < (D ? D : 1); step++) {
+        idx = (unsigned long)(y*(long)r + x);
+        if (!used[idx]) {
+          order[k++] = idx;
+          used[idx] = 1;
+        }
+        if (D == 0)
+          break;
+        x += dir[side][0];
+        y += dir[side][1];
+      }
+    }
+  }
+  free(used);
+  norder = k;
+  assert(norder == H);
+}
+
 void labeling(unsigned long n, long d, Var vs[], unsigned long index)
 {
   long i;
   unsigned long r = 2*n-1;
-  Var *vp = vs+index;
-  if (index >= r*r) {
+  Var *vp;
+  if (index >= norder) {
     printhexagon(n,vs);
     solutions++;
     leafs++;
     printf("leafs visited: %lu\n\n",leafs);
     return;
   }
-  if (vp->id < 0)
-    return labeling(n,d,vs,index+1);
+  vp = vs+order[index];
   for (i = vp->lo; i <= vp->hi; i++) {
     Var newvs[r*r];
-    Var* newvp=newvs+index;
+    Var* newvp=newvs+order[index];
     memmove(newvs,vs,r*r*sizeof(Var));
     newvp->lo = i;
     newvp->hi = i;
@@ -339,6 +391,7 @@ int main(int argc, char *argv[])
     vs[j].lo = vs[j].hi = strtol(argv[i],NULL,10);
     j++;
   }
+  makeorder(n);
   labeling(n,d,vs,0);
   printf("%lu solution(s), %lu leafs visited\n",solutions, leafs);
   //(void)solve(n, d, vs);
