@@ -170,14 +170,31 @@ static int alldifferent_mask(Var vs[], unsigned long slots, long first,
       continue; // skip fixed cells and empty grid slots
     unsigned long low = (unsigned long)v->lo - (unsigned long)first;
     unsigned long high = (unsigned long)v->hi - (unsigned long)first;
-    if (used & (UINT64_C(1) << low)) {
-      ++v->lo;
-      return 1;
-    }
-    if (used & (UINT64_C(1) << high)) {
-      --v->hi;
-      return 1;
-    }
+
+    // Combine both endpoint checks into one branch and lazily skip if neither is taken.
+    uint64_t endpoints = (UINT64_C(1) << low) | (UINT64_C(1) << high);
+    if ((used & endpoints) == 0)
+      continue;
+
+    // Build [low, high] mask without shifting by 64 and test all values in parallel (manual SIMD).
+    uint64_t interval = (UINT64_MAX << low) & (UINT64_MAX >> (63 - high));
+    uint64_t available = interval & ~used;
+    if (available == 0)
+      return 0;
+#if defined(__GNUC__) && __GNUC__ < 4
+    // Fallback for older compilers (e.g. egcs) without 64-bit bit-scan builtins.
+    while ((available & (UINT64_C(1) << low)) == 0)
+      ++low;
+    while ((available & (UINT64_C(1) << high)) == 0)
+      --high;
+    v->lo = first + (long)low;
+    v->hi = first + (long)high;
+#else
+    // Update both lo and hi together from the same available mask (available != 0 checked above).
+    v->lo = first + __builtin_ctzll(available);
+    v->hi = first + (63 - __builtin_clzll(available));
+#endif
+    return 1;
   }
   return 2;
 }
