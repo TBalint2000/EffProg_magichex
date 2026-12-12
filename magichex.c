@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <assert.h>
 #include <string.h>
+#include <stdint.h>
 
 typedef struct var Var;
 
@@ -137,7 +138,50 @@ int sum(Var vs[], unsigned long nv, unsigned long stride, long sum,
   }
   return 2;
 }
-    
+
+// Packing: store taken values as 1 bit per value in uint64_t instead of occupation[H].
+// Returns 0 if no solution, 1 if changed, 2 if no change.
+static int alldifferent_mask(Var vs[], unsigned long slots, long first,
+                             unsigned long values)
+{
+  uint64_t used = 0; // rebuild on each restart so fixed cells don't collide with themselves
+  unsigned long i;
+  for (i = 0; i < slots; ++i) {
+    if (vs[i].lo == vs[i].hi) {
+      /* Map the actual value to 0..values-1, including negative values. Because negative values wrap around as (e.g. mod 100)
+        97 98 99 0 1 2 3
+        -3 -2 -1 0 1 2 3
+        Assume first = -9, then casted to unsigned long becomes 91, lo - first becomes 91 - 91 = 0 so first index aligns with 0.
+        Unsigned subtraction avoids signed subtraction overflow. */
+      unsigned long index = (unsigned long)vs[i].lo - (unsigned long)first;
+      // Reject out of range values.
+      if (index >= values)
+        return 0;
+      uint64_t bit = UINT64_C(1) << index;
+      if (used & bit)
+        return 0; // duplicate value
+      used |= bit;
+    }
+  }
+
+  for (i = 0; i < slots; ++i) {
+    Var *v = &vs[i];
+    if (v->lo >= v->hi)
+      continue; // skip fixed cells and empty grid slots
+    unsigned long low = (unsigned long)v->lo - (unsigned long)first;
+    unsigned long high = (unsigned long)v->hi - (unsigned long)first;
+    if (used & (UINT64_C(1) << low)) {
+      ++v->lo;
+      return 1;
+    }
+    if (used & (UINT64_C(1) << high)) {
+      --v->hi;
+      return 1;
+    }
+  }
+  return 2;
+}
+
 /* reduce the ranges of the variables as much as possible (with the
    constraints we use);  returns 1 if all variables still have a
    non-empty range left, 0 if one has an empty range */
@@ -147,35 +191,43 @@ int solve(unsigned long n, long d, Var vs[])
   unsigned long H = 3*n*n-3*n+1;
   long M = d*H;
   long o = d*r - (H-1)/2; /* offset in occupation array */
-  unsigned long occupation[H]; /* if vs[i] has value x, occupation[x-o]==i, 
+  unsigned long occupation[H > 64 ? H : 1]; /* if vs[i] has value x, occupation[x-o]==i, 
                                   if no vs[*] has value x, occupation[x-o]==H*/
   unsigned long corners[] = {0, n-1, (n-1)*r+0, (n-1)*r+r-1, (r-1)*r+n-1, (r-1)*r+r-1};
   unsigned long i;
   //printf("(re)start\n");
   /* deal with the alldifferent constraint */
-  for (i=0; i<H; i++)
-    occupation[i] = r*r;
+  if (H > 64)
+    for (i=0; i<H; i++)
+      occupation[i] = r*r;
  restart:
-  for (i=0; i<r*r; i++) {
-    Var *v = &vs[i];
-    if (v->lo == v->hi && occupation[v->lo-o] != i) {
-      if (occupation[v->lo-o] < r*r)
-        return 0; /* another variable has the same value */
-      occupation[v->lo-o] = i; /* occupy v->lo */
-      goto restart;
-    }
-  }
-  /* now propagate the alldifferent results to the bounds */
-  for (i=0; i<r*r; i++) {
-    Var *v = &vs[i];
-    if (v->lo < v->hi) {
-      if (occupation[v->lo-o] < r*r) {
-        v->lo++;
+  // Common case (H <= 64): use bitmask, keep original array path for larger boards.
+  if (H <= 64) {
+    int result = alldifferent_mask(vs, r*r, o, H);
+    if (result == 0) return 0;
+    if (result == 1) goto restart;
+  } else {
+    for (i=0; i<r*r; i++) {
+      Var *v = &vs[i];
+      if (v->lo == v->hi && occupation[v->lo-o] != i) {
+        if (occupation[v->lo-o] < r*r)
+          return 0; /* another variable has the same value */
+        occupation[v->lo-o] = i; /* occupy v->lo */
         goto restart;
       }
-      if (occupation[v->hi-o] < r*r) {
-        v->hi--;
-        goto restart;
+    }
+    /* now propagate the alldifferent results to the bounds */
+    for (i=0; i<r*r; i++) {
+      Var *v = &vs[i];
+      if (v->lo < v->hi) {
+        if (occupation[v->lo-o] < r*r) {
+          v->lo++;
+          goto restart;
+        }
+        if (occupation[v->hi-o] < r*r) {
+          v->hi--;
+          goto restart;
+        }
       }
     }
   }
