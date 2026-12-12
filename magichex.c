@@ -124,18 +124,27 @@ int sum(Var vs[], unsigned long nv, unsigned long stride, long sum,
     lo -= vp->hi;
   }
   /* hi is the upper bound of sum-sum(vs), lo the lower bound */
+  /* C2: apply all narrowings in this line before returning, instead of
+     returning (and causing a restart of solve()) after the first one.
+     hi and lo were computed from the old ranges; they stay valid
+     bounds after other variables of the line are narrowed. */
+  int changed = 0;
   for (i=0, vp=vs; i<nv; i++, vp+=stride) {
-    int f = sethi(vp,hi+vp->lo); /* readd vp->lo to get an upper bound of vp */
+    long oldlo = vp->lo;
+    long oldhi = vp->hi;
     assert(vp>=vsstart);
     assert(vp<vsend);
     assert(vp->id >= 0);
-    if (f < 2)
-      return f;
-    f = setlo(vp,lo+vp->hi); /* likewise, readd vp->hi */
-    if (f < 2)
-      return f;
+    int f = sethi(vp,hi+oldlo); /* readd vp->lo to get an upper bound of vp */
+    if (f == 0)
+      return 0;
+    changed |= (f == 1);
+    f = setlo(vp,lo+oldhi); /* likewise, readd vp->hi */
+    if (f == 0)
+      return 0;
+    changed |= (f == 1);
   }
-  return 2;
+  return changed ? 1 : 2;
 }
     
 /* reduce the ranges of the variables as much as possible (with the
