@@ -9,7 +9,7 @@
 #   make cycles                # Measure and update only a single aspect (e.g., results/cycles.csv)
 #   make cycles REDUCED=1      # Single aspect, gcc -O0 only
 #   make RUNS=50 OPT=test_step # Override repetition count if needed
-#   make compilers             # Show latest detected gcc, clang, and egcs versions
+#   make compilers             # Show latest detected gcc and clang versions
 
 SHELL := /bin/bash
 
