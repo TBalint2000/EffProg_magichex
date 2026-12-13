@@ -287,21 +287,31 @@ static int sum##SUFFIX(VARTYPE vs[], const unsigned int *cells,           \
     lo -= vp->hi;                                                         \
   }                                                                       \
   /* hi is the upper bound of target-sum(vs), lo the lower bound */       \
+  /* C2: apply all narrowings in this line before returning, instead of   \
+     returning (and causing a restart of solve()) after the first one.    \
+     hi and lo were computed from the old ranges; they stay valid         \
+     bounds after other variables of the line are narrowed. */            \
+  int changed = 0;                                                        \
   for (i=0; i<nv; i++) {                                                  \
     unsigned int idx = cells[i];                                          \
     VARTYPE *vp;                                                          \
+    SUM_TYPE oldlo, oldhi;                                                \
     int f;                                                                \
     assert(idx < H);                                                      \
     vp = &vs[idx];                                                        \
     assert(vp->lo <= vp->hi);                                             \
-    f = sethi##SUFFIX(vp, hi + vp->lo); /* readd vp->lo */               \
-    if (f < 2)                                                            \
-      return f;                                                           \
-    f = setlo##SUFFIX(vp, lo + vp->hi); /* readd vp->hi */               \
-    if (f < 2)                                                            \
-      return f;                                                           \
+    oldlo = vp->lo;                                                       \
+    oldhi = vp->hi;                                                       \
+    f = sethi##SUFFIX(vp, hi + oldlo); /* readd vp->lo */                 \
+    if (f == 0)                                                           \
+      return 0;                                                           \
+    changed |= (f == 1);                                                  \
+    f = setlo##SUFFIX(vp, lo + oldhi); /* readd vp->hi */                 \
+    if (f == 0)                                                           \
+      return 0;                                                           \
+    changed |= (f == 1);                                                  \
   }                                                                       \
-  return 2;                                                               \
+  return changed ? 1 : 2;                                                 \
 }                                                                         \
                                                                           \
 /* reduce the ranges of the variables as much as possible (with the        \
