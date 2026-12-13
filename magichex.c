@@ -235,6 +235,35 @@ void makeorder(unsigned long n)
    2 if there was no change 
 */
 
+#if defined(__GNUC__) && __GNUC__ < 4
+/* Fallback for older compilers (e.g. egcs) without 64-bit bit-scan builtins. */
+static unsigned long mask_ctz64(uint64_t available, unsigned long low)
+{
+  while ((available & (UINT64_C(1) << low)) == 0)
+    ++low;
+  return low;
+}
+
+static unsigned long mask_clz64_high(uint64_t available, unsigned long high)
+{
+  while ((available & (UINT64_C(1) << high)) == 0)
+    --high;
+  return high;
+}
+#else
+static inline unsigned long mask_ctz64(uint64_t available, unsigned long low)
+{
+  (void)low;
+  return (unsigned long)__builtin_ctzll(available);
+}
+
+static inline unsigned long mask_clz64_high(uint64_t available, unsigned long high)
+{
+  (void)high;
+  return 63UL - (unsigned long)__builtin_clzll(available);
+}
+#endif
+
 #define DEFINE_HEX_SOLVER(SUFFIX, VARTYPE, BOUNDS_TYPE, SUM_TYPE)         \
 static int sethi##SUFFIX(VARTYPE *v, SUM_TYPE x)                          \
 {                                                                         \
@@ -315,9 +344,10 @@ static int sum##SUFFIX(VARTYPE vs[], const unsigned int *cells,           \
   return changed ? 1 : 2;                                                 \
 }                                                                         \
                                                                           \
-/* Track D step 1: store taken values as 1 bit per value in uint64_t instead  \
-   of occupation[H] when H <= 64.                                             \
-   Returns 0 if no solution, 1 if changed, 2 if no change. */                \
+/* Track D step 1 & 2: store taken values as 1 bit per value in uint64_t    \
+   instead of occupation[H] when H <= 64, and skip consecutive occupied    \
+   endpoints with bit scans.                                              \
+   Returns 0 if no solution, 1 if changed, 2 if no change. */             \
 static int alldifferent_mask##SUFFIX(VARTYPE vs[], unsigned long H)       \
 {                                                                         \
   uint64_t used = 0;                                                      \
@@ -339,14 +369,20 @@ static int alldifferent_mask##SUFFIX(VARTYPE vs[], unsigned long H)       \
       continue;                                                           \
     unsigned long low = (unsigned long)v->lo;                             \
     unsigned long high = (unsigned long)v->hi;                            \
-    if (used & (UINT64_C(1) << low)) {                                    \
-      ++v->lo;                                                            \
-      return 1;                                                           \
-    }                                                                     \
-    if (used & (UINT64_C(1) << high)) {                                   \
-      --v->hi;                                                            \
-      return 1;                                                           \
-    }                                                                     \
+                                                                          \
+    /* Combine both endpoint checks into one branch and lazily skip. */   \
+    uint64_t endpoints = (UINT64_C(1) << low) | (UINT64_C(1) << high);    \
+    if ((used & endpoints) == 0)                                          \
+      continue;                                                           \
+                                                                          \
+    /* Build [low, high] mask without shifting by 64 and test in parallel. */ \
+    uint64_t interval = (UINT64_MAX << low) & (UINT64_MAX >> (63 - high)); \
+    uint64_t available = interval & ~used;                                \
+    if (available == 0)                                                   \
+      return 0;                                                           \
+    v->lo = (BOUNDS_TYPE)mask_ctz64(available, low);                      \
+    v->hi = (BOUNDS_TYPE)mask_clz64_high(available, high);                \
+    return 1;                                                             \
   }                                                                       \
   return 2;                                                               \
 }                                                                         \
