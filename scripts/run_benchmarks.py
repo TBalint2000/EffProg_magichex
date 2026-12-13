@@ -2,7 +2,7 @@
 """
 Benchmark & CSV documentation runner for Magic Hexagon optimizations.
 
-- Discovers the latest installed version of gcc, clang, and egcs.
+- Discovers the latest installed version of gcc and clang.
 - Compiles magichex.c with -O0, -O1, -O2, -O3 for each available compiler.
 - Validates program output (solution count) on every aspect's scenario set.
 - Measures each aspect over N runs (default: 100) using Linux hardware PMU
@@ -27,7 +27,7 @@ import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-COMPILER_FAMILIES = ["gcc", "clang", "egcs"]
+COMPILER_FAMILIES = ["gcc", "clang"]
 OPT_LEVELS = ["-O0", "-O1", "-O2", "-O3"]
 
 ASPECT_CONFIG = [
@@ -349,177 +349,6 @@ def discover_latest_compiler(family: str) -> Tuple[Optional[str], Optional[str]]
     return best_bin, best_ver_str
 
 
-def lower_c99_for_egcs(src_text: str) -> str:
-    """Lower C99/C11 declarations (duplicate typedefs, for-init decls, mixed decls) to GNU89."""
-    # 1. Collect typedef names and remove forward 'typedef struct X Y;' if redefined later
-    defined_struct_typedefs = set(
-        re.findall(r"typedef\s+struct\s+\w+\s*\{.*?\}\s*(\w+)\s*;", src_text, flags=re.S)
-    )
-    all_typedefs = set(defined_struct_typedefs)
-    for m in re.finditer(r"\btypedef\b[^;{]*?\b(\w+)\s*;", src_text):
-        all_typedefs.add(m.group(1))
-
-    def strip_dup_typedef(match: re.Match) -> str:
-        name = match.group(1)
-        return "" if name in defined_struct_typedefs else match.group(0)
-
-    text = re.sub(
-        r"^\s*typedef\s+struct\s+\w+\s+(\w+)\s*;\s*$",
-        strip_dup_typedef,
-        src_text,
-        flags=re.M,
-    )
-
-    c_types = {
-        "void", "char", "short", "int", "long", "float", "double",
-        "signed", "unsigned", "bool", "_Bool", "size_t", "ssize_t", "ptrdiff_t",
-        "int8_t", "uint8_t", "int16_t", "uint16_t", "int32_t", "uint32_t",
-        "int64_t", "uint64_t", "intptr_t", "uintptr_t",
-        "const", "volatile", "register", "static", "struct", "union", "enum",
-    } | all_typedefs
-
-    type_alt = "|".join(sorted((re.escape(t) for t in c_types), key=len, reverse=True))
-
-    # 2. Rewrite 'for (TYPE var = init; cond; step) stmt' -> '{ TYPE var = init; for (; cond; step) stmt }'
-    for_decl_pat = re.compile(
-        rf"\bfor\s*\(\s*((?:(?:{type_alt})\b[\s\*]*)+[A-Za-z_]\w*\s*=[^;]+);([^;]*);([^\)]*)\)"
-    )
-    while True:
-        m = for_decl_pat.search(text)
-        if not m:
-            break
-        start, end = m.span()
-        init_decl, cond, step = m.group(1), m.group(2), m.group(3)
-        # Find end of the controlled statement/block after ')'
-        pos = end
-        n = len(text)
-        while pos < n and text[pos].isspace():
-            pos += 1
-        if pos < n and text[pos] == "{":
-            depth = 1
-            pos += 1
-            while pos < n and depth > 0:
-                if text[pos] == "{":
-                    depth += 1
-                elif text[pos] == "}":
-                    depth -= 1
-                pos += 1
-        else:
-            while pos < n and text[pos] != ";":
-                pos += 1
-            if pos < n:
-                pos += 1
-        body = text[end:pos]
-        replacement = f"{{ {init_decl}; for (;{cond};{step}){body} }}"
-        text = text[:start] + replacement + text[pos:]
-
-    # 3. Wrap mixed declarations-after-statements inside compound '{ ... }' blocks
-    decl_line_pat = re.compile(
-        rf"^(?:(?:{type_alt})\b[\s\*]*)+[A-Za-z_]\w*\s*(?:=|;|\[|,)"
-    )
-
-    out_lines: List[str] = []
-    # Stack per real '{' block: [seen_executable_stmt: bool, extra_open_braces: int, is_struct_or_init: bool]
-    stack: List[List[int]] = []
-    in_block_comment = False
-    if0_depth = 0
-
-    for raw_line in text.splitlines():
-        s = raw_line.strip()
-
-        # Track #if 0 ... #endif blocks so dead debug code does not confuse brace tracking
-        if s.startswith("#"):
-            if re.match(r"^#\s*if\s+0\b", s):
-                if0_depth += 1
-            elif if0_depth > 0 and re.match(r"^#\s*if", s):
-                if0_depth += 1
-            elif if0_depth > 0 and re.match(r"^#\s*endif\b", s):
-                if0_depth -= 1
-            out_lines.append(raw_line)
-            continue
-
-        if if0_depth > 0:
-            out_lines.append(raw_line)
-            continue
-
-        # Strip comments and string literals on this line for syntax inspection
-        clean_chars: List[str] = []
-        i = 0
-        while i < len(raw_line):
-            if in_block_comment:
-                end_c = raw_line.find("*/", i)
-                if end_c == -1:
-                    i = len(raw_line)
-                else:
-                    in_block_comment = False
-                    i = end_c + 2
-            else:
-                if raw_line[i:i+2] == "/*":
-                    in_block_comment = True
-                    i += 2
-                elif raw_line[i:i+2] == "//":
-                    break
-                elif raw_line[i] == '"':
-                    i += 1
-                    while i < len(raw_line) and raw_line[i] != '"':
-                        if raw_line[i] == "\\":
-                            i += 1
-                        i += 1
-                    i += 1
-                else:
-                    clean_chars.append(raw_line[i])
-                    i += 1
-
-        code = "".join(clean_chars).strip()
-        if not code:
-            out_lines.append(raw_line)
-            continue
-
-        # Check if line starts with closing '}' before anything else
-        lead = code
-        prefix_closers = ""
-        while lead.startswith("}") and stack:
-            _, extra_braces, _ = stack.pop()
-            if extra_braces > 0:
-                prefix_closers += "}" * extra_braces + " "
-            lead = lead[1:].strip()
-
-        line_to_emit = (prefix_closers + raw_line) if prefix_closers else raw_line
-
-        if lead and stack and not stack[-1][2]:
-            # Inside a function compound block
-            is_label = bool(re.match(r"^[A-Za-z_]\w*\s*:(?!:)", lead)) and not lead.startswith("default:")
-            if not is_label and not lead.startswith("case ") and not lead.startswith("default:"):
-                is_decl = bool(decl_line_pat.match(lead)) and not lead.startswith("return")
-                if is_decl:
-                    if stack[-1][0]:
-                        line_to_emit = "{ " + line_to_emit
-                        stack[-1][1] += 1
-                        stack[-1][0] = 0
-                elif not lead.startswith("{"):
-                    stack[-1][0] = 1
-
-        # Update brace stack for any remaining '{' and '}' on this line
-        # (excluding the leading '}'s we already popped above)
-        rem = lead
-        is_aggregate = bool(re.search(r"\b(?:struct|union|enum)\b[^;]*\{|=[^{;]*\{", code))
-        for ch in rem:
-            if ch == "{":
-                if stack:
-                    stack[-1][0] = 1
-                stack.append([0, 0, 1 if is_aggregate else 0])
-            elif ch == "}" and stack:
-                _, extra_braces, _ = stack.pop()
-                if extra_braces > 0:
-                    idx = line_to_emit.rfind("}")
-                    if idx != -1:
-                        line_to_emit = line_to_emit[:idx] + ("}" * extra_braces) + line_to_emit[idx:]
-
-        out_lines.append(line_to_emit)
-
-    return "\n".join(out_lines) + "\n"
-
-
 def detect_optimization_name(explicit_name: Optional[str], repo_dir: Path) -> str:
     if explicit_name and explicit_name.strip():
         return explicit_name.strip()
@@ -667,7 +496,7 @@ def upsert_csv_row(
     values: List[str],
 ) -> str:
     csv_path.parent.mkdir(parents=True, exist_ok=True)
-    new_row = [opt_name] + values
+    val_by_col = dict(zip(headers[1:], values))
 
     existing_rows: List[List[str]] = []
     if csv_path.exists() and csv_path.stat().st_size > 0:
@@ -677,8 +506,21 @@ def upsert_csv_row(
 
     action = "created"
     if not existing_rows:
-        out_rows = [headers, new_row]
+        out_headers = headers
+        new_row = [opt_name] + [val_by_col.get(col, "N/A") for col in out_headers[1:]]
+        out_rows = [out_headers, new_row]
     else:
+        existing_headers = existing_rows[0]
+        extra_cols = [c for c in existing_headers[1:] if c not in headers[1:]]
+        out_headers = headers + extra_cols
+
+        def remap_row(row: List[str]) -> List[str]:
+            if not row:
+                return row
+            row_map = dict(zip(existing_headers[1:], row[1:]))
+            return [row[0]] + [row_map.get(col, "N/A") for col in out_headers[1:]]
+
+        new_row = [opt_name] + [val_by_col.get(col, "N/A") for col in out_headers[1:]]
         data_rows = existing_rows[1:]
         replaced = False
         updated_data: List[List[str]] = []
@@ -689,11 +531,11 @@ def upsert_csv_row(
                     replaced = True
                     action = "replaced"
             else:
-                updated_data.append(row)
+                updated_data.append(remap_row(row))
         if not replaced:
             updated_data.append(new_row)
             action = "appended"
-        out_rows = [headers] + updated_data
+        out_rows = [out_headers] + updated_data
 
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{csv_path.name}.", dir=str(csv_path.parent), text=True
@@ -808,7 +650,6 @@ def main() -> int:
 
         # 2. Compile magichex.c across selected compilers and optimization flags
         compiled_bins: Dict[Tuple[str, str], Optional[Path]] = {}
-        egcs_c89_src: Optional[Path] = None
         for fam, opt_flag, cc_bin in col_specs:
             if active_pairs is not None and (fam, opt_flag) not in active_pairs:
                 compiled_bins[(fam, opt_flag)] = None
@@ -819,20 +660,6 @@ def main() -> int:
             out_bin = build_dir / f"magichex_{fam}_{opt_flag.lstrip('-')}"
             cmd = [cc_bin, "-Wall", opt_flag, str(src_path), "-o", str(out_bin)]
             p_cc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            if p_cc.returncode != 0 and fam == "egcs":
-                # 1999 egcs-1.1.2 predates C99 mixed declarations / C11 duplicate typedefs
-                if egcs_c89_src is None:
-                    egcs_c89_src = build_dir / "magichex_egcs_gnu89.c"
-                    egcs_c89_src.write_text(
-                        lower_c99_for_egcs(src_path.read_text(encoding="utf-8")),
-                        encoding="utf-8",
-                    )
-                p_cc = subprocess.run(
-                    [cc_bin, "-Wall", opt_flag, str(egcs_c89_src), "-o", str(out_bin)],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                )
             if p_cc.returncode != 0:
                 print(
                     f"[WARN] Compilation failed for {fam} {opt_flag}:\n{p_cc.stderr}",
