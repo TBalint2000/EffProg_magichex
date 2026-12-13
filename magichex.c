@@ -300,54 +300,72 @@ void makeorder(unsigned long n)
 }
 
 /* Track B, step 2: bisection of value ranges.
-   (a) A cell that is already fixed (given, or fixed by propagation) is
-       skipped without another copy + solve() call.
-   (b) A cell with more than CUTOFF possible values is not tried value by
-       value: its range [lo,hi] is split into [lo,mid] and [mid+1,hi],
-       solve() checks each half, and labeling() continues on the SAME cell
-       until it is fixed.  A half that cannot work is thrown away with one
-       solve() call instead of one call per value. */
+   A cell with more than CUTOFF possible values is not tried value by
+   value: its range [lo,hi] is split into [lo,mid] and [mid+1,hi],
+   solve() checks each half, and labeling() continues until the cell is
+   fixed.  A half that cannot work is thrown away with one solve() call
+   instead of one call per value. */
 #ifndef CUTOFF
 #define CUTOFF 2
 #endif
 
+/* Track B, step 3: dynamic variable choice (highest lower bound first).
+   Instead of walking the fixed order[], each node picks the open cell whose
+   lower bound is highest; ties go to the cell that comes first in order[]
+   (corners, then spiral).  Cells that are already fixed (given, or fixed by
+   propagation) are never picked.  Idea taken from group05 (2023).
+   Also tried and measured, both slower than the fixed spiral of step 2:
+   - smallest domain first (fewest remaining values): 3.5M leaves, 10x slower
+   - cell whose row/column/diagonal has the fewest open cells: 455k leaves */
+long pickcell(Var vs[])
+{
+  unsigned long k;
+  long best = -1;
+  Var *v;
+  for (k = 0; k < norder; k++) {
+    v = vs+order[k];
+    if (v->lo == v->hi)
+      continue;                              /* already fixed */
+    if (best < 0 || v->lo > vs[best].lo)
+      best = (long)order[k];
+  }
+  return best;                               /* -1: every cell is fixed */
+}
+
 void labeling(unsigned long n, long d, Var vs[], unsigned long index)
 {
-  long i, mid;
+  long i, mid, cell;
   unsigned long r = 2*n-1;
   Var *vp, *newvp;
-  if (index >= norder) {
+  cell = pickcell(vs);
+  if (cell < 0) {                            /* all cells fixed: solution */
     printhexagon(n,vs);
     solutions++;
     leafs++;
     printf("leafs visited: %lu\n\n",leafs);
     return;
   }
-  vp = vs+order[index];
-  if (vp->lo == vp->hi) {                    /* (a) already fixed: skip */
-    labeling(n,d,vs,index+1);
-    return;
-  }
+  vp = vs+cell;
   {
     Var newvs[r*r];
-    newvp = newvs+order[index];
+    newvp = newvs+cell;
     if (vp->hi - vp->lo + 1 <= CUTOFF) {     /* few values left: try each */
       for (i = vp->lo; i <= vp->hi; i++) {
         memmove(newvs,vs,r*r*sizeof(Var));
         newvp->lo = i;
         newvp->hi = i;
         if (solve(n,d,newvs))
-          labeling(n,d,newvs,index+1);
+          labeling(n,d,newvs,index);
         else
           leafs++;
       }
       return;
     }
-    mid = vp->lo + (vp->hi - vp->lo)/2;      /* (b) split the range */
+    mid = vp->lo + (vp->hi - vp->lo)/2;      /* split the range */
     memmove(newvs,vs,r*r*sizeof(Var));       /* lower half [lo, mid] */
     newvp->hi = mid;
     if (solve(n,d,newvs))
-      labeling(n,d,newvs,index);             /* same cell again */
+      labeling(n,d,newvs,index);
     else
       leafs++;
     memmove(newvs,vs,r*r*sizeof(Var));       /* upper half [mid+1, hi] */
