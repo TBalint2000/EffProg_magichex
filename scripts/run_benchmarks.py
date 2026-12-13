@@ -29,6 +29,16 @@ from typing import Dict, List, Optional, Tuple
 
 COMPILER_FAMILIES = ["gcc", "clang"]
 OPT_LEVELS = ["-O0", "-O1", "-O2", "-O3"]
+# Extra compiler flags applied to all builds (e.g. ["-march=native", "-DNDEBUG"])
+EXTRA_CFLAGS: List[str] = [
+    "-DNDEBUG",
+    "-march=native",
+    "-funroll-loops",
+    "-flto",
+    "-fomit-frame-pointer",
+    "-static",
+    "-DCUTOFF=22",
+]
 
 ASPECT_CONFIG = [
     ("cycles",           "cycles:u",               "int"),
@@ -658,7 +668,7 @@ def main() -> int:
                 compiled_bins[(fam, opt_flag)] = None
                 continue
             out_bin = build_dir / f"magichex_{fam}_{opt_flag.lstrip('-')}"
-            cmd = [cc_bin, "-Wall", opt_flag, str(src_path), "-o", str(out_bin)]
+            cmd = [cc_bin, "-Wall", opt_flag, *EXTRA_CFLAGS, str(src_path), "-o", str(out_bin)]
             p_cc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             if p_cc.returncode != 0:
                 print(
