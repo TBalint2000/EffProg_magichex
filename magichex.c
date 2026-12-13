@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <assert.h>
 #include <string.h>
+#include <stdint.h>
 
 /* constraint variable; if lo==hi, this is the variable's value.
    Values are normalized by subtracting o = d*r - (H-1)/2 so valid domains
@@ -314,6 +315,42 @@ static int sum##SUFFIX(VARTYPE vs[], const unsigned int *cells,           \
   return changed ? 1 : 2;                                                 \
 }                                                                         \
                                                                           \
+/* Track D step 1: store taken values as 1 bit per value in uint64_t instead  \
+   of occupation[H] when H <= 64.                                             \
+   Returns 0 if no solution, 1 if changed, 2 if no change. */                \
+static int alldifferent_mask##SUFFIX(VARTYPE vs[], unsigned long H)       \
+{                                                                         \
+  uint64_t used = 0;                                                      \
+  unsigned long i;                                                        \
+  for (i = 0; i < H; ++i) {                                               \
+    if (vs[i].lo == vs[i].hi) {                                           \
+      unsigned long index = (unsigned long)vs[i].lo;                      \
+      if (index >= H)                                                     \
+        return 0;                                                         \
+      uint64_t bit = UINT64_C(1) << index;                                \
+      if (used & bit)                                                     \
+        return 0;                                                         \
+      used |= bit;                                                        \
+    }                                                                     \
+  }                                                                       \
+  for (i = 0; i < H; ++i) {                                               \
+    VARTYPE *v = &vs[i];                                                  \
+    if (v->lo >= v->hi)                                                   \
+      continue;                                                           \
+    unsigned long low = (unsigned long)v->lo;                             \
+    unsigned long high = (unsigned long)v->hi;                            \
+    if (used & (UINT64_C(1) << low)) {                                    \
+      ++v->lo;                                                            \
+      return 1;                                                           \
+    }                                                                     \
+    if (used & (UINT64_C(1) << high)) {                                   \
+      --v->hi;                                                            \
+      return 1;                                                           \
+    }                                                                     \
+  }                                                                       \
+  return 2;                                                               \
+}                                                                         \
+                                                                          \
 /* reduce the ranges of the variables as much as possible (with the        \
    constraints we use);  returns 1 if all variables still have a          \
    non-empty range left, 0 if one has an empty range */                   \
@@ -322,34 +359,41 @@ static int solve##SUFFIX(const HexCtx *ctx, VARTYPE vs[])                 \
   unsigned long H = ctx->H;                                               \
   long M = ctx->M;                                                        \
   long o = ctx->o;                                                        \
-  unsigned long occupation[H]; /* if vs[i] has value x, occupation[x]==i, \
+  unsigned long occupation[H > 64 ? H : 1]; /* if vs[i] has value x, occupation[x]==i, \
                                   if no vs[*] has value x, occupation[x]==H */ \
   unsigned long i;                                                        \
                                                                           \
   /* deal with the alldifferent constraint */                             \
-  for (i=0; i<H; i++)                                                     \
-    occupation[i] = H;                                                    \
+  if (H > 64)                                                             \
+    for (i=0; i<H; i++)                                                   \
+      occupation[i] = H;                                                  \
  restart:                                                                 \
-  for (i=0; i<H; i++) {                                                   \
-    VARTYPE *v = &vs[i];                                                  \
-    if (v->lo == v->hi && occupation[v->lo] != i) {                       \
-      if (occupation[v->lo] < H)                                          \
-        return 0; /* another variable has the same value */               \
-      occupation[v->lo] = i; /* occupy v->lo */                           \
-      goto restart;                                                       \
-    }                                                                     \
-  }                                                                       \
-  /* now propagate the alldifferent results to the bounds */              \
-  for (i=0; i<H; i++) {                                                   \
-    VARTYPE *v = &vs[i];                                                  \
-    if (v->lo < v->hi) {                                                  \
-      if (occupation[v->lo] < H) {                                        \
-        v->lo++;                                                          \
+  if (H <= 64) {                                                          \
+    int result = alldifferent_mask##SUFFIX(vs, H);                        \
+    if (result == 0) return 0;                                            \
+    if (result == 1) goto restart;                                        \
+  } else {                                                                \
+    for (i=0; i<H; i++) {                                                 \
+      VARTYPE *v = &vs[i];                                                \
+      if (v->lo == v->hi && occupation[v->lo] != i) {                     \
+        if (occupation[v->lo] < H)                                        \
+          return 0; /* another variable has the same value */             \
+        occupation[v->lo] = i; /* occupy v->lo */                         \
         goto restart;                                                     \
       }                                                                   \
-      if (occupation[v->hi] < H) {                                        \
-        v->hi--;                                                          \
-        goto restart;                                                     \
+    }                                                                     \
+    /* now propagate the alldifferent results to the bounds */            \
+    for (i=0; i<H; i++) {                                                 \
+      VARTYPE *v = &vs[i];                                                \
+      if (v->lo < v->hi) {                                                \
+        if (occupation[v->lo] < H) {                                      \
+          v->lo++;                                                        \
+          goto restart;                                                   \
+        }                                                                 \
+        if (occupation[v->hi] < H) {                                      \
+          v->hi--;                                                        \
+          goto restart;                                                   \
+        }                                                                 \
       }                                                                   \
     }                                                                     \
   }                                                                       \
