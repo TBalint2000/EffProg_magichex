@@ -212,15 +212,44 @@ int sum(Var vs[], const unsigned int *cells, unsigned int nv, long sum,
   return 2;
 }
     
-/* reduce the ranges of the variables as much as possible (with the
-   constraints we use);  returns 1 if all variables still have a
-   non-empty range left, 0 if one has an empty range */
-int solve(unsigned long n, long d, Var vs[])
+/* read-only hexagon constants precomputed once in main() */
+typedef struct hexctx {
+  unsigned long n;
+  unsigned long r;
+  unsigned long H;
+  unsigned long max_depth;
+  long M;
+  long o;
+  Var *state_stack;
+} HexCtx;
+
+void initctx(HexCtx *ctx, unsigned long n, long d)
 {
   unsigned long r = 2*n-1;
   unsigned long H = 3*n*n-3*n+1;
-  long M = d*H;
-  long o = d*r - (H-1)/2; /* offset in occupation array */
+  unsigned long max_depth = 1;
+  unsigned long tmp = H;
+  while (tmp) {
+    max_depth += H;
+    tmp >>= 1;
+  }
+  ctx->n = n;
+  ctx->r = r;
+  ctx->H = H;
+  ctx->max_depth = max_depth;
+  ctx->M = d*H;
+  ctx->o = d*r - (H-1)/2;
+  ctx->state_stack = NULL;
+}
+
+/* reduce the ranges of the variables as much as possible (with the
+   constraints we use);  returns 1 if all variables still have a
+   non-empty range left, 0 if one has an empty range */
+int solve(const HexCtx *ctx, Var vs[])
+{
+  unsigned long H = ctx->H;
+  long M = ctx->M;
+  long o = ctx->o; /* offset in occupation array */
   unsigned long occupation[H]; /* if vs[i] has value x, occupation[x-o]==i, 
                                   if no vs[*] has value x, occupation[x-o]==H*/
   unsigned long i;
@@ -306,7 +335,7 @@ void printhexagon(unsigned long n, Var vs[])
   }
 }
 
-/* assign values to vs[index] and all later variables in vs such that
+/* assign values to all variables in vs such that
    the constraints hold */
 /* Track B, step 1: exploration order (corners first, then spiral).
    order[k] = index into vs[] of the k-th variable that labeling() fixes.
@@ -399,49 +428,56 @@ long pickcell(Var vs[])
   return best;                               /* -1: every cell is fixed */
 }
 
-void labeling(unsigned long n, long d, Var vs[], unsigned long index)
+void labeling(const HexCtx *ctx, Var vs[], unsigned long depth)
 {
+  unsigned long H = ctx->H;
   long i, mid, cell;
-  unsigned long H = 3*n*n-3*n+1;
-  Var *vp, *newvp;
+  Var *vp, *newvs, *newvp;
   cell = pickcell(vs);
   if (cell < 0) {                            /* all cells fixed: solution */
-    printhexagon(n,vs);
+    printhexagon(ctx->n, vs);
     solutions++;
     leafs++;
-    printf("leafs visited: %lu\n\n",leafs);
+    printf("leafs visited: %lu\n\n", leafs);
     return;
   }
-  vp = vs+cell;
-  {
-    Var newvs[H];
-    newvp = newvs+cell;
-    if (vp->hi - vp->lo + 1 <= CUTOFF) {     /* few values left: try each */
-      for (i = vp->lo; i <= vp->hi; i++) {
-        memmove(newvs,vs,H*sizeof(Var));
-        newvp->lo = i;
-        newvp->hi = i;
-        if (solve(n,d,newvs))
-          labeling(n,d,newvs,index);
-        else
-          leafs++;
-      }
-      return;
+  vp = vs + cell;
+  assert(depth < ctx->max_depth);
+  newvs = ctx->state_stack + depth * H;
+  newvp = newvs + cell;
+  if (vp->hi - vp->lo + 1 <= CUTOFF) {       /* few values left: try each */
+    long lo = vp->lo;
+    long hi = vp->hi;
+    for (i = lo; i < hi; i++) {
+      memcpy(newvs, vs, H * sizeof(Var));
+      newvp->lo = i;
+      newvp->hi = i;
+      if (solve(ctx, newvs))
+        labeling(ctx, newvs, depth + 1);
+      else
+        leafs++;
     }
-    mid = vp->lo + (vp->hi - vp->lo)/2;      /* split the range */
-    memmove(newvs,vs,H*sizeof(Var));         /* lower half [lo, mid] */
-    newvp->hi = mid;
-    if (solve(n,d,newvs))
-      labeling(n,d,newvs,index);
+    /* last candidate (i == hi): mutate vs in place instead of copying */
+    vp->lo = hi;
+    vp->hi = hi;
+    if (solve(ctx, vs))
+      labeling(ctx, vs, depth);
     else
       leafs++;
-    memmove(newvs,vs,H*sizeof(Var));         /* upper half [mid+1, hi] */
-    newvp->lo = mid+1;
-    if (solve(n,d,newvs))
-      labeling(n,d,newvs,index);
-    else
-      leafs++;
+    return;
   }
+  mid = vp->lo + (vp->hi - vp->lo) / 2;      /* split the range */
+  memcpy(newvs, vs, H * sizeof(Var));        /* lower half [lo, mid] */
+  newvp->hi = mid;
+  if (solve(ctx, newvs))
+    labeling(ctx, newvs, depth + 1);
+  else
+    leafs++;
+  vp->lo = mid + 1;                          /* upper half [mid+1, hi] in place */
+  if (solve(ctx, vs))
+    labeling(ctx, vs, depth);
+  else
+    leafs++;
 }
 
 Var *makehexagon(unsigned long n, long d)
@@ -466,6 +502,8 @@ int main(int argc, char *argv[])
   unsigned long i;
   unsigned long n;
   long d;
+  HexCtx ctx;
+  Var *vs;
   if (argc < 3) {
     fprintf(stderr, "Usage: %s <order> <deviation> <value> ... <value>\n", argv[0]);
     exit(1);
@@ -476,15 +514,23 @@ int main(int argc, char *argv[])
     exit(1);
   }
   d = strtol(argv[2],NULL,10);
-  Var *vs = makehexagon(n,d);
+  initctx(&ctx, n, d);
+  vs = makehexagon(n, d);
   initlines(n);
   for (i=3; i<(unsigned long)argc; i++) {
     vs[i-3].lo = vs[i-3].hi = strtol(argv[i],NULL,10);
   }
   makeorder(n);
-  labeling(n,d,vs,0);
+  if (solve(&ctx, vs)) {
+    ctx.state_stack = malloc(ctx.max_depth * ctx.H * sizeof(Var));
+    assert(ctx.state_stack != NULL);
+    labeling(&ctx, vs, 0);
+    free(ctx.state_stack);
+  } else {
+    leafs++;
+  }
   printf("%lu solution(s), %lu leafs visited\n",solutions, leafs);
-  //(void)solve(n, d, vs);
+  //(void)solve(&ctx, vs);
   //printhexagon(n, vs);
   return 0;
 }
