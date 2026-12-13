@@ -368,12 +368,20 @@ static int solve##SUFFIX(const HexCtx *ctx, VARTYPE vs[])                 \
     if (f==1) goto restart;                                               \
   }                                                                       \
   /* sum constraints: each line and diagonal sums up to M - len*o */      \
-  for (i=0; i<nlines; i++) {                                              \
-    Line *l = &lines[i];                                                  \
-    SUM_TYPE target = (SUM_TYPE)(M - (long)l->len * o);                   \
-    int f = sum##SUFFIX(vs, l->cells, l->len, target, H);                 \
-    if (f==0) return 0;                                                   \
-    if (f==1) goto restart;                                               \
+  /* C3: check all lines first and restart only once at the end if any    \
+     line changed something, instead of restarting after the first        \
+     changing line */                                                     \
+  {                                                                       \
+    int changed = 0;                                                      \
+    for (i=0; i<nlines; i++) {                                            \
+      Line *l = &lines[i];                                                \
+      SUM_TYPE target = (SUM_TYPE)(M - (long)l->len * o);                 \
+      int f = sum##SUFFIX(vs, l->cells, l->len, target, H);               \
+      if (f==0) return 0;                                                 \
+      if (f==1) changed = 1;                                              \
+    }                                                                     \
+    if (changed)                                                          \
+      goto restart;                                                       \
   }                                                                       \
   return 1;                                                               \
 }                                                                         \
