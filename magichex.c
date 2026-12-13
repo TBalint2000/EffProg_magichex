@@ -299,11 +299,23 @@ void makeorder(unsigned long n)
   assert(norder == H);
 }
 
+/* Track B, step 2: bisection of value ranges.
+   (a) A cell that is already fixed (given, or fixed by propagation) is
+       skipped without another copy + solve() call.
+   (b) A cell with more than CUTOFF possible values is not tried value by
+       value: its range [lo,hi] is split into [lo,mid] and [mid+1,hi],
+       solve() checks each half, and labeling() continues on the SAME cell
+       until it is fixed.  A half that cannot work is thrown away with one
+       solve() call instead of one call per value. */
+#ifndef CUTOFF
+#define CUTOFF 2
+#endif
+
 void labeling(unsigned long n, long d, Var vs[], unsigned long index)
 {
-  long i;
+  long i, mid;
   unsigned long r = 2*n-1;
-  Var *vp;
+  Var *vp, *newvp;
   if (index >= norder) {
     printhexagon(n,vs);
     solutions++;
@@ -312,23 +324,36 @@ void labeling(unsigned long n, long d, Var vs[], unsigned long index)
     return;
   }
   vp = vs+order[index];
-  for (i = vp->lo; i <= vp->hi; i++) {
+  if (vp->lo == vp->hi) {                    /* (a) already fixed: skip */
+    labeling(n,d,vs,index+1);
+    return;
+  }
+  {
     Var newvs[r*r];
-    Var* newvp=newvs+order[index];
-    memmove(newvs,vs,r*r*sizeof(Var));
-    newvp->lo = i;
-    newvp->hi = i;
-#if 0
-    for (Var *v = newvs; v<=newvp; v++) {
-      if (v->id >= 0) {
-        assert(v->lo == v->hi);
-        printf(" %ld",v->lo); fflush(stdout);
+    newvp = newvs+order[index];
+    if (vp->hi - vp->lo + 1 <= CUTOFF) {     /* few values left: try each */
+      for (i = vp->lo; i <= vp->hi; i++) {
+        memmove(newvs,vs,r*r*sizeof(Var));
+        newvp->lo = i;
+        newvp->hi = i;
+        if (solve(n,d,newvs))
+          labeling(n,d,newvs,index+1);
+        else
+          leafs++;
       }
+      return;
     }
-    printf("\n");
-#endif
+    mid = vp->lo + (vp->hi - vp->lo)/2;      /* (b) split the range */
+    memmove(newvs,vs,r*r*sizeof(Var));       /* lower half [lo, mid] */
+    newvp->hi = mid;
     if (solve(n,d,newvs))
-      labeling(n,d,newvs,index+1);
+      labeling(n,d,newvs,index);             /* same cell again */
+    else
+      leafs++;
+    memmove(newvs,vs,r*r*sizeof(Var));       /* upper half [mid+1, hi] */
+    newvp->lo = mid+1;
+    if (solve(n,d,newvs))
+      labeling(n,d,newvs,index);
     else
       leafs++;
   }
