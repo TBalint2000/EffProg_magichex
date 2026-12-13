@@ -345,15 +345,22 @@ void labeling(unsigned long n, long d, Var vs[], unsigned long index)
     printf("leafs visited: %lu\n\n",leafs);
     return;
   }
-  if (vp->lo > vp->hi)
-    return labeling(n,d,vs,index+1);
-  for (i = vp->lo; i <= vp->hi; i++) {
+  vp = vs+cell;
+  {
     Var newvs[r*r];
-    Var* newvp=newvs+index;
-    memmove(newvs,vs,r*r*sizeof(Var));
-    newvp->lo = i;
-    newvp->hi = i;
-
+    newvp = newvs+cell;
+    if (vp->hi - vp->lo + 1 <= CUTOFF) {     /* few values left: try each */
+      for (i = vp->lo; i <= vp->hi; i++) {
+        memmove(newvs,vs,r*r*sizeof(Var));
+        newvp->lo = i;
+        newvp->hi = i;
+        if (solve(n,d,newvs))
+          labeling(n,d,newvs,index);
+        else
+          leafs++;
+      }
+      return;
+    }
     mid = vp->lo + (vp->hi - vp->lo)/2;      /* split the range */
     memmove(newvs,vs,r*r*sizeof(Var));       /* lower half [lo, mid] */
     newvp->hi = mid;
